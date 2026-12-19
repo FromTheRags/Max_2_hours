@@ -122,6 +122,10 @@ if(UNIX AND NOT APPLE)
         BUILD_WITH_INSTALL_RPATH TRUE
         INSTALL_RPATH "\$ORIGIN:\$ORIGIN/lib"
     )
+    # DT_RPATH instead of DT_RUNPATH: unlike RUNPATH it also applies to the
+    # dependencies of the bundled libraries (libcaca for SDL 1.2) and to their
+    # dlopen calls (SDL 2 for sdl12-compat), so ./max_2_hours runs without a launcher.
+    target_link_options(max_2_hours PRIVATE "LINKER:--disable-new-dtags")
 endif()
 
 if(WIN32)

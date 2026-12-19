@@ -75,20 +75,23 @@ jobs:
 
       - name: Package Linux Artifact
         run: |
-          mkdir -p dist/max_2_hours-linux/lib
-          cp build/max_2_hours dist/max_2_hours-linux/
-          cp -r assets dist/max_2_hours-linux/
-          cp assets/*.bmp assets/*.ttf dist/max_2_hours-linux/ || true
-          cp LICENSE LICENSES.md OFL.txt README.md dist/max_2_hours-linux/
-          # Copy system SDL 1.2 and SDL_ttf shared libraries into package
-          cp -d /usr/lib/x86_64-linux-gnu/libSDL-1.2*.so* dist/max_2_hours-linux/lib/ 2>/dev/null || true
-          cp -d /usr/lib/x86_64-linux-gnu/libSDL_ttf-2.0*.so* dist/max_2_hours-linux/lib/ 2>/dev/null || true
-          cp -d /usr/lib/x86_64-linux-gnu/libSDL-1.2*.so* dist/max_2_hours-linux/ 2>/dev/null || true
-          cp -d /usr/lib/x86_64-linux-gnu/libSDL_ttf-2.0*.so* dist/max_2_hours-linux/ 2>/dev/null || true
-          # Create launcher script
-          printf '#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\nexport LD_LIBRARY_PATH="$DIR:$DIR/lib:$LD_LIBRARY_PATH"\nexec "$DIR/max_2_hours" "$@"\n' > dist/max_2_hours-linux/max_2_hours.sh
-          chmod +x dist/max_2_hours-linux/max_2_hours.sh dist/max_2_hours-linux/max_2_hours
+          bash tools/package_linux.sh build dist/max_2_hours-linux
           tar -C dist -czvf "${{ matrix.artifact }}.tar.gz" max_2_hours-linux
+
+      # The packaged game must start, and every SDL library it loads (SDL 2 included,
+      # which sdl12-compat opens at run time) must come from the package, not the system.
+      - name: Smoke test the package
+        run: |
+          set +e
+          cd /tmp
+          LD_DEBUG=libs SDL_VIDEODRIVER=dummy timeout 3 "$GITHUB_WORKSPACE/dist/max_2_hours-linux/max_2_hours" 2> ld-debug.txt
+          code=$?
+          set -e
+          if [ "$code" -ne 124 ]; then echo "max_2_hours exited early with code $code"; tail -n 20 ld-debug.txt; exit 1; fi
+          grep -o 'calling init: [^ ]*libSDL[^ ]*' ld-debug.txt | sort -u
+          if grep 'calling init: [^ ]*libSDL' ld-debug.txt | grep -v "$GITHUB_WORKSPACE/dist/max_2_hours-linux/lib/"; then
+            echo "an SDL library was loaded from outside the package"; exit 1
+          fi
 
       - name: Upload Linux Build Artifact
         uses: actions/upload-artifact@v7

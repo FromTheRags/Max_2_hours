@@ -38,7 +38,7 @@ Un minuteur de session (2 heures) en C++ avec SDL 1.2 et SDL_ttf, initialement c
 ## 🐧 Utilisation et prérequis sous Linux
 
 ### Exécution de l'archive portable (Release)
-L'archive Linux fournie dans les releases contient l'exécutable ainsi que les bibliothèques partagées `libSDL-1.2.so.0` et `libSDL_ttf-2.0.so.0` configurées avec RPATH relatif (`$ORIGIN` et `$ORIGIN/lib`) :
+L'archive Linux fournie dans les releases contient l'exécutable et, dans `lib/`, les bibliothèques partagées qu'une distribution de bureau peut ne pas avoir : `libSDL-1.2.so.0`, `libSDL_ttf-2.0.so.0` et leurs dépendances (`libcaca` pour l'archive legacy, SDL 2 pour l'archive standard, dont le `sdl12-compat` charge SDL 2 au démarrage). L'exécutable les trouve grâce à son RPATH relatif (`$ORIGIN:$ORIGIN/lib`). La glibc, la pile graphique (X11, Wayland, OpenGL), le son (ALSA, PulseAudio) et FreeType restent ceux du système :
 
 ```bash
 # Extraction de l'archive
