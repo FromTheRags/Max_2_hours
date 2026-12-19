@@ -85,7 +85,7 @@ L'exécutable `max_2_hours` est généré dans le répertoire `build/`, prêt à
 
 Le workflow GitHub Actions (`.github/workflows/build.yml`) valide chaque commit sur :
 - **Ubuntu Linux** : SDL 3 et SDL3_ttf compilés depuis les sources (versions figées dans le workflow, FreeType/HarfBuzz embarqués dans `libSDL3_ttf`), compilation Ninja et publication d'une archive `.tar.gz` en deux variantes : `max_2_hours-sdl3-linux-x86_64` (dernière Ubuntu) et `max_2_hours-sdl3-linux-legacy-x86_64` (conteneur Ubuntu 20.04, glibc 2.31 : Ubuntu 20.04+, Debian 11+).
-- **Windows** : via MSYS2 MinGW-w64 (`sdl3`, `sdl3-ttf`), compilation Ninja et empaquetage autonome `.zip` incluant les DLLs requises, et installeur Inno Setup sans droits administrateur.
+- **Windows** : via MSYS2 UCRT64 (`sdl3`, `sdl3-ttf`), compilation Ninja et empaquetage autonome `.zip` incluant les DLLs requises, et installeur Inno Setup sans droits administrateur.
 
 ### Publier une release
 Pousser un tag `v*-sdl3` sur un commit de `SDL_3` (par exemple `git tag v1.2-sdl3 && git push origin v1.2-sdl3`) : une fois tous les builds réussis, une release GitHub est créée avec les archives Linux, le zip Windows et l'installeur. Le suffixe `-sdl3` est retiré du numéro de version affiché. La version SDL 1.2 (branche `main`) se publie de la même façon avec un tag `v*-legacy`.
