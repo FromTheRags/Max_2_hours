@@ -1,44 +1,111 @@
 name: Build & Package (SDL 3)
 
+# SDL 3 version (branch SDL_3). Every push builds Linux (current and legacy
+# glibc) and Windows (portable zip + installer); a tag v* (for example
+# v1.2-sdl3) also publishes a GitHub release with every package.
+# The SDL 1.2 version lives on branch main and is released from tags v*-legacy.
 on:
   push:
     branches: [ "**" ]
     tags: [ "v*" ]
   pull_request:
-    branches: [ "**" ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+env:
+  # SDL 3 and SDL3_ttf are built from source at these releases on Linux, so the
+  # current and legacy archives ship the same libraries.
+  SDL3_TAG: release-3.4.22
+  SDL3_TTF_TAG: release-3.2.2
+  SDL3_PREFIX: /opt/sdl3
 
 jobs:
   build-linux:
-    name: Linux (Ubuntu - SDL 3)
+    name: Linux ${{ matrix.label }} (SDL 3)
     runs-on: ubuntu-latest
+    # An apt mirror outage once hung this job for 40 minutes: fail fast instead.
+    timeout-minutes: 30
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Latest Ubuntu runner: the archive needs the glibc of that release.
+          - label: x86_64
+            artifact: max_2_hours-sdl3-linux-x86_64
+            container: ''
+          # Ubuntu 20.04 container (glibc 2.31) on a current runner: the archive
+          # runs on Ubuntu 20.04+, Debian 11+ and other distributions with glibc 2.31+.
+          - label: legacy x86_64
+            artifact: max_2_hours-sdl3-linux-legacy-x86_64
+            container: ubuntu:20.04
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install build tools and SDL 3 build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          SUDO="$(command -v sudo || true)"
+          # Retry downloads: a transient DNS failure of the Ubuntu mirrors once broke the release.
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' | $SUDO tee /etc/apt/apt.conf.d/80-retries
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            ca-certificates git g++ make cmake ninja-build pkg-config python3-pip \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxfixes-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev \
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
+
+      - name: Install a recent CMake (Ubuntu 20.04 ships 3.16, the project needs 3.20+)
+        if: matrix.container != ''
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "cmake>=3.24,<4"
+          hash -r
+          cmake --version
+
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Compute application version
-        shell: bash
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             V="${GITHUB_REF_NAME#v}"
+            V="${V%-sdl3}"
           else
             V="$(head -n1 VERSION | tr -d '\r ')"
           fi
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
-      - name: Setup SDL3 & SDL3_ttf
-        uses: libsdl-org/setup-sdl@main
-        id: sdl
-        with:
-          version: 3-latest
-          version-sdl-ttf: 3-latest
-          install-linux-dependencies: true
 
-      - name: Install build tools
+      - name: Build SDL 3 and SDL3_ttf from source
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build
+          SUDO="$(command -v sudo || true)"
+          git clone --depth 1 --branch "$SDL3_TAG" https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/SDL"
+          cmake -S "$RUNNER_TEMP/SDL" -B "$RUNNER_TEMP/SDL/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
+            -DCMAKE_INSTALL_PREFIX="$SDL3_PREFIX" -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build "$RUNNER_TEMP/SDL/build" --parallel
+          $SUDO cmake --install "$RUNNER_TEMP/SDL/build"
+          # Vendored FreeType/HarfBuzz/PlutoSVG: statically linked into libSDL3_ttf,
+          # so the archive does not depend on the system versions.
+          git clone --depth 1 --branch "$SDL3_TTF_TAG" --recurse-submodules --shallow-submodules \
+            https://github.com/libsdl-org/SDL_ttf.git "$RUNNER_TEMP/SDL_ttf"
+          cmake -S "$RUNNER_TEMP/SDL_ttf" -B "$RUNNER_TEMP/SDL_ttf/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSDLTTF_VENDORED=ON -DSDLTTF_SAMPLES=OFF \
+            -DCMAKE_PREFIX_PATH="$SDL3_PREFIX" -DCMAKE_INSTALL_PREFIX="$SDL3_PREFIX" -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build "$RUNNER_TEMP/SDL_ttf/build" --parallel
+          $SUDO cmake --install "$RUNNER_TEMP/SDL_ttf/build"
 
       - name: Configure CMake
-        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAPP_VERSION="$APP_VERSION" -DCMAKE_PREFIX_PATH="${{ steps.sdl.outputs.prefix }}"
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAPP_VERSION="$APP_VERSION" -DCMAKE_PREFIX_PATH="$SDL3_PREFIX"
 
       - name: Build project
         run: cmake --build build --config Release
@@ -51,40 +118,45 @@ jobs:
           cp assets/*.bmp assets/*.ttf dist/max_2_hours-sdl3-linux/ || true
           cp LICENSE LICENSES.md OFL.txt README.md dist/max_2_hours-sdl3-linux/
           # Copy bundled SDL3 and SDL3_ttf shared libraries (and symlinks) into package
-          cp -d "${{ steps.sdl.outputs.prefix }}"/lib/libSDL3*.so* dist/max_2_hours-sdl3-linux/lib/ 2>/dev/null || true
-          cp -d "${{ steps.sdl.outputs.prefix }}"/lib/libSDL3*.so* dist/max_2_hours-sdl3-linux/ 2>/dev/null || true
+          cp -d "$SDL3_PREFIX"/lib/libSDL3*.so* dist/max_2_hours-sdl3-linux/lib/
+          cp -d "$SDL3_PREFIX"/lib/libSDL3*.so* dist/max_2_hours-sdl3-linux/
           # Create launcher script
           printf '#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\nexport LD_LIBRARY_PATH="$DIR:$DIR/lib:$LD_LIBRARY_PATH"\nexec "$DIR/max_2_hours" "$@"\n' > dist/max_2_hours-sdl3-linux/max_2_hours.sh
           chmod +x dist/max_2_hours-sdl3-linux/max_2_hours.sh dist/max_2_hours-sdl3-linux/max_2_hours
-          cd dist && tar -czvf ../max_2_hours-sdl3-linux-x86_64.tar.gz max_2_hours-sdl3-linux
+          tar -C dist -czvf "${{ matrix.artifact }}.tar.gz" max_2_hours-sdl3-linux
 
       - name: Upload Linux Build Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: max_2_hours-sdl3-linux-x86_64
-          path: max_2_hours-sdl3-linux-x86_64.tar.gz
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}.tar.gz
+          if-no-files-found: error
 
   build-windows:
-    name: Windows (MinGW-w64 - SDL 3)
+    name: Windows x64 (MinGW-w64 - SDL 3)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Compute application version
         shell: bash
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             V="${GITHUB_REF_NAME#v}"
+            V="${V%-sdl3}"
           else
             V="$(head -n1 VERSION | tr -d '\r ')"
           fi
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
+
       - name: Setup MSYS2 MinGW-w64
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
           update: true
+          suppress-deprecation-warnings: msystem-mingw64
           install: >-
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
@@ -117,12 +189,23 @@ jobs:
         with:
           name: max_2_hours-sdl3-windows-x64
           path: max_2_hours-sdl3-windows-x64.zip
+          if-no-files-found: error
 
+      # Inno Setup is not guaranteed on every Windows runner image: install it only if missing.
       - name: Build Inno Setup installer (no admin rights required)
         shell: pwsh
         run: |
-          choco install innosetup -y --no-progress
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          function Find-Iscc {
+            Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue |
+              Select-Object -Last 1 -ExpandProperty FullName
+          }
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) { throw "ISCC.exe not found" }
           & $iscc "/DAppVersion=$env:APP_VERSION" "/DSdlLabel=SDL 3" `
             "/DSourceDir=$PWD\dist\max_2_hours-sdl3-windows" "/DOutputDir=$PWD" `
             "/DOutputBaseName=max_2_hours-sdl3-setup-x64" installer\max_2_hours.iss
@@ -133,17 +216,19 @@ jobs:
         with:
           name: max_2_hours-sdl3-setup-x64
           path: max_2_hours-sdl3-setup-x64.exe
+          if-no-files-found: error
 
   release:
     name: Create GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-linux, build-windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - name: Download Build Artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           path: release-artifacts
           merge-multiple: true
@@ -151,7 +236,10 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          files: release-artifacts/*
+          name: Protect & Perf ${{ github.ref_name }} (SDL 3)
           generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          fail_on_unmatched_files: true
+          files: |
+            release-artifacts/*.tar.gz
+            release-artifacts/*.zip
+            release-artifacts/*.exe
