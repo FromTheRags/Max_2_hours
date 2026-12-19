@@ -1,33 +1,71 @@
 name: Build & Package (SDL 1.2)
 
+# SDL 1.2 version (branch main). Every push builds Linux (current and legacy
+# glibc) and Windows (portable zip + installer); a tag v* (for example
+# v1.2-legacy) also publishes a GitHub release with every package.
+# The SDL 3 version lives on branch SDL_3 and is released from tags v*-sdl3.
 on:
   push:
     branches: [ "**" ]
     tags: [ "v*" ]
   pull_request:
-    branches: [ "**" ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
 
 jobs:
   build-linux:
-    name: Linux (Ubuntu - SDL 1.2)
+    name: Linux ${{ matrix.label }} (SDL 1.2)
     runs-on: ubuntu-latest
+    # An apt mirror outage once hung this job for 40 minutes: fail fast instead.
+    timeout-minutes: 20
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Latest Ubuntu runner: the archive needs the glibc of that release.
+          - label: x86_64
+            artifact: max_2_hours-linux-x86_64
+            container: ''
+          # Ubuntu 20.04 container (glibc 2.31) on a current runner: the archive
+          # runs on Ubuntu 20.04+, Debian 11+ and other distributions with glibc 2.31+.
+          - label: legacy x86_64
+            artifact: max_2_hours-linux-legacy-x86_64
+            container: ubuntu:20.04
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install SDL 1.2 & SDL_ttf dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          SUDO="$(command -v sudo || true)"
+          # Retry downloads: a transient DNS failure of the Ubuntu mirrors once broke the release.
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' | $SUDO tee /etc/apt/apt.conf.d/80-retries
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            ca-certificates git g++ make cmake ninja-build pkg-config \
+            libsdl1.2-dev libsdl-ttf2.0-dev
+
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Compute application version
-        shell: bash
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             V="${GITHUB_REF_NAME#v}"
+            V="${V%-legacy}"
           else
             V="$(head -n1 VERSION | tr -d '\r ')"
           fi
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
-      - name: Install SDL 1.2 & SDL_ttf dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsdl1.2-dev libsdl-ttf2.0-dev cmake ninja-build
 
       - name: Configure CMake
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAPP_VERSION="$APP_VERSION"
@@ -50,35 +88,41 @@ jobs:
           # Create launcher script
           printf '#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\nexport LD_LIBRARY_PATH="$DIR:$DIR/lib:$LD_LIBRARY_PATH"\nexec "$DIR/max_2_hours" "$@"\n' > dist/max_2_hours-linux/max_2_hours.sh
           chmod +x dist/max_2_hours-linux/max_2_hours.sh dist/max_2_hours-linux/max_2_hours
-          cd dist && tar -czvf ../max_2_hours-linux-x86_64.tar.gz max_2_hours-linux
+          tar -C dist -czvf "${{ matrix.artifact }}.tar.gz" max_2_hours-linux
 
       - name: Upload Linux Build Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: max_2_hours-linux-x86_64
-          path: max_2_hours-linux-x86_64.tar.gz
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}.tar.gz
+          if-no-files-found: error
 
   build-windows:
-    name: Windows (MinGW-w64 - SDL 1.2)
+    name: Windows x64 (MinGW-w64 - SDL 1.2)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Compute application version
         shell: bash
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             V="${GITHUB_REF_NAME#v}"
+            V="${V%-legacy}"
           else
             V="$(head -n1 VERSION | tr -d '\r ')"
           fi
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
+
       - name: Setup MSYS2 MinGW-w64
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
           update: true
+          # SDL 1.2 packages are only kept in MINGW64.
+          suppress-deprecation-warnings: msystem-mingw64
           install: >-
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
@@ -111,12 +155,23 @@ jobs:
         with:
           name: max_2_hours-windows-x64
           path: max_2_hours-windows-x64.zip
+          if-no-files-found: error
 
+      # Inno Setup is not guaranteed on every Windows runner image: install it only if missing.
       - name: Build Inno Setup installer (no admin rights required)
         shell: pwsh
         run: |
-          choco install innosetup -y --no-progress
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          function Find-Iscc {
+            Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue |
+              Select-Object -Last 1 -ExpandProperty FullName
+          }
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) { throw "ISCC.exe not found" }
           & $iscc "/DAppVersion=$env:APP_VERSION" "/DSdlLabel=SDL 1.2" `
             "/DSourceDir=$PWD\dist\max_2_hours-windows" "/DOutputDir=$PWD" `
             "/DOutputBaseName=max_2_hours-setup-x64" installer\max_2_hours.iss
@@ -127,17 +182,19 @@ jobs:
         with:
           name: max_2_hours-setup-x64
           path: max_2_hours-setup-x64.exe
+          if-no-files-found: error
 
   release:
     name: Create GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-linux, build-windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - name: Download Build Artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           path: release-artifacts
           merge-multiple: true
@@ -145,7 +202,10 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          files: release-artifacts/*
+          name: Protect & Perf ${{ github.ref_name }} (SDL 1.2)
           generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          fail_on_unmatched_files: true
+          files: |
+            release-artifacts/*.tar.gz
+            release-artifacts/*.zip
+            release-artifacts/*.exe
