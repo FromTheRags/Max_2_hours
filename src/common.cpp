@@ -54,7 +54,7 @@ static std::string get_executable_dir()
 
 std::string get_version_string()
 {
-    const SDL_version *v = SDL_Linked_version();
+    const SDL_version *v = SDL_Linked_Version();
     char buffer[96];
     snprintf(buffer, sizeof(buffer), "v%s (SDL %d.%d.%d)", APP_VERSION,
              (int)v->major, (int)v->minor, (int)v->patch);
