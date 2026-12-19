@@ -116,19 +116,17 @@ jobs:
           fi
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
 
-      - name: Setup MSYS2 MinGW-w64
+      - name: Setup MSYS2 UCRT64 (MINGW64 no longer ships SDL_ttf / sdl3-ttf)
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
-          # SDL 1.2 packages are only kept in MINGW64.
-          suppress-deprecation-warnings: msystem-mingw64
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-SDL
-            mingw-w64-x86_64-SDL_ttf
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-SDL
+            mingw-w64-ucrt-x86_64-SDL_ttf
 
       - name: Configure CMake
         shell: msys2 {0}
@@ -147,7 +145,7 @@ jobs:
           cp assets/*.bmp assets/*.ttf dist/max_2_hours-windows/ || true
           cp LICENSE LICENSES.md OFL.txt README.md dist/max_2_hours-windows/
           cp build/*.dll dist/max_2_hours-windows/ 2>/dev/null || true
-          cmake -DEXECUTABLE="$PWD/build/max_2_hours.exe" -DDESTINATION="$PWD/dist/max_2_hours-windows" -DMINGW_BIN_DIR=/mingw64/bin -P cmake/CopyRuntimeDependencies.cmake
+          cmake -DEXECUTABLE="$PWD/build/max_2_hours.exe" -DDESTINATION="$PWD/dist/max_2_hours-windows" -DMINGW_BIN_DIR=/ucrt64/bin -P cmake/CopyRuntimeDependencies.cmake
           cd dist && cmake -E tar cf ../max_2_hours-windows-x64.zip --format=zip max_2_hours-windows
 
       - name: Upload Windows Portable Artifact
