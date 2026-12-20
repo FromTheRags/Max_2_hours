@@ -49,9 +49,13 @@ while ((${#queue[@]})); do
         bundle "$soname"
     done
     # Recent distributions provide SDL 1.2 through sdl12-compat, which loads SDL 2
-    # at run time instead of linking it: bundle SDL 2 (and its dependencies) too.
+    # at run time instead of linking it, and some provide SDL 2 through sdl2-compat,
+    # which loads SDL 3: bundle that chain (and its dependencies) too.
     if [[ "$(basename "$file")" == libSDL-1.2.so* ]] && grep -aq 'libSDL2-2.0.so.0' "$file"; then
         bundle libSDL2-2.0.so.0
+    fi
+    if [[ "$(basename "$file")" == libSDL2-2.0.so* ]] && grep -aq 'libSDL3.so.0' "$file"; then
+        bundle libSDL3.so.0
     fi
 done
 

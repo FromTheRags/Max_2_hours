@@ -131,6 +131,7 @@ jobs:
             mingw-w64-ucrt-x86_64-SDL
             mingw-w64-ucrt-x86_64-SDL_ttf
             mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-sdl3
 
       - name: Configure CMake
         shell: msys2 {0}
@@ -150,12 +151,17 @@ jobs:
           cp LICENSE LICENSES.md OFL.txt README.md dist/max_2_hours-windows/
           cp build/*.dll dist/max_2_hours-windows/ 2>/dev/null || true
           cmake -DEXECUTABLE="$PWD/build/max_2_hours.exe" -DDESTINATION="$PWD/dist/max_2_hours-windows" -DMINGW_BIN_DIR=/ucrt64/bin -P cmake/CopyRuntimeDependencies.cmake
-          # MSYS2 provides SDL 1.2 through sdl12-compat, which loads SDL2.dll at run time
-          # instead of linking it: bundle SDL 2 and its dependencies too.
-          if grep -aq 'SDL2.dll' dist/max_2_hours-windows/SDL.dll; then
-            cp /ucrt64/bin/SDL2.dll dist/max_2_hours-windows/
-            cmake -DEXECUTABLE="$PWD/dist/max_2_hours-windows/SDL2.dll" -DDESTINATION="$PWD/dist/max_2_hours-windows" -DMINGW_BIN_DIR=/ucrt64/bin -P cmake/CopyRuntimeDependencies.cmake
-          fi
+          # MSYS2 provides SDL 1.2 through sdl12-compat, which loads SDL2.dll at run time,
+          # and SDL 2 through sdl2-compat, which loads SDL3.dll: bundle that chain and the
+          # dependencies of each link (none of them is linked, so the step above misses them).
+          for link in SDL.dll:SDL2.dll SDL2.dll:SDL3.dll; do
+            from="dist/max_2_hours-windows/${link%%:*}"; to="${link##*:}"
+            if [ -f "$from" ] && grep -aq "$to" "$from"; then
+              echo "${link%%:*} loads $to at run time: bundling it"
+              cp "/ucrt64/bin/$to" dist/max_2_hours-windows/
+              cmake -DEXECUTABLE="$PWD/dist/max_2_hours-windows/$to" -DDESTINATION="$PWD/dist/max_2_hours-windows" -DMINGW_BIN_DIR=/ucrt64/bin -P cmake/CopyRuntimeDependencies.cmake
+            fi
+          done
           ls dist/max_2_hours-windows
 
       - name: Smoke test the portable package
