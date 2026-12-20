@@ -84,7 +84,8 @@ L'exécutable `max_2_hours` (ou `max_2_hours.exe`) est généré dans le répert
 
 Le projet intègre une pipeline GitHub Actions (`.github/workflows/build.yml`) assurant à chaque push et pull request :
 - Compilation sous **Ubuntu Linux** (`gcc`, `ninja`, paquets système SDL 1.2 et SDL_ttf) et archivage en `.tar.gz`, en deux variantes : `max_2_hours-linux-x86_64` (dernière Ubuntu) et `max_2_hours-linux-legacy-x86_64` (conteneur Ubuntu 20.04, glibc 2.31 : Ubuntu 20.04+, Debian 11+).
-- Compilation sous **Windows** (`MinGW-w64`, `ninja`, `SDL`, `SDL_ttf`) avec empaquetage autonome portable en `.zip` incluant les DLL nécessaires, et installeur Inno Setup sans droits administrateur.
+- Compilation sous **Windows** (`MinGW-w64`, `ninja`, `SDL`, `SDL_ttf`) avec empaquetage autonome portable en `.zip` incluant les DLL nécessaires (dont `SDL2.dll`, que le `sdl12-compat` de MSYS2 charge au démarrage), et installeur Inno Setup sans droits administrateur.
+- Test de démarrage de chaque paquet avant publication : sous Linux, toutes les bibliothèques SDL chargées doivent venir de l'archive ; sous Windows, la fenêtre « Protect & Perf » doit s'ouvrir (et non une boîte d'erreur).
 
 ### Publier une release
 Pousser un tag `v*` sur un commit de `main` (par exemple `git tag v1.2-legacy && git push origin v1.2-legacy`) : une fois tous les builds réussis, une release GitHub est créée avec les archives Linux, le zip Windows et l'installeur. Le suffixe `-legacy` est retiré du numéro de version affiché. La version SDL 3 (branche `SDL_3`) se publie de la même façon avec un tag `v*-sdl3`.
